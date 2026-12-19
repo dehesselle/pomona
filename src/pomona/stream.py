@@ -40,6 +40,8 @@ BELL = 0x02
 SERVER_CUT_TEXT = 0x03
 MISC_STATUS = 0x14
 PASTEBOARD = 0x1F
+SERVER_SENT_DRAG = 0x20
+USER_REQUEST = 0x23
 
 _U16 = struct.Struct(">H")
 _U32 = struct.Struct(">I")
@@ -55,6 +57,12 @@ MAX_BODY = 64 << 20
 # The Mac sends no larger pasteboard, and closes a connection that does.
 MAX_PASTEBOARD = 100 << 20
 _PASTEBOARD_HEADER = struct.Struct(">BBBxIII")
+# Apple's viewer closes the connection on a drag that claims this much.
+MAX_DRAG = 100 << 20
+_DRAG_HEADER = 16
+_USER_REQUEST_HEADER = 18
+# What a user request's size counts of its own header.
+_USER_REQUEST_COUNTED = 14
 _DISPLAY_INFO_HEADER = 10
 _DISPLAY_INFO_SCREEN = 0x1C
 
@@ -111,7 +119,19 @@ class PasteboardContents:
     compressed: bytes
 
 
-Message = FramebufferUpdate | Bell | ServerCutText | MiscStatus | PasteboardContents
+@dataclass(frozen=True, slots=True)
+class Skipped:
+    """A message of type `kind` that Pomona has no use for, read to its end:
+    a drag on the Mac or a user request. The Mac sends them because
+    `messages.viewer_info` says, as Apple's viewer does, that they are taken."""
+
+    kind: int
+    size: int
+
+
+Message = (
+    FramebufferUpdate | Bell | ServerCutText | MiscStatus | PasteboardContents | Skipped
+)
 
 
 class Parser:
@@ -170,9 +190,35 @@ class Parser:
             )
         if kind == PASTEBOARD:
             return self._pasteboard(start)
+        if kind == SERVER_SENT_DRAG:
+            return self._drag(start)
+        if kind == USER_REQUEST:
+            if start + _USER_REQUEST_HEADER > len(buffer):
+                return None
+            counted = _U16.unpack_from(buffer, start + 2)[0]
+            size = _USER_REQUEST_HEADER + max(counted - _USER_REQUEST_COUNTED, 0)
+            return self._skip(start, size)
         raise ProtocolError(
             f"unknown server message 0x{kind:02x} at stream offset {self._offset + start}"
         )
+
+    def _drag(self, start: int) -> tuple[Skipped, int] | None:
+        buffer = self._buffer
+        if start + _DRAG_HEADER > len(buffer):
+            return None
+        # The second is the length of what follows; Apple's viewer limits both.
+        other, length = struct.unpack_from(">II", buffer, start + 8)
+        if max(other, length) >= MAX_DRAG:
+            raise ProtocolError(
+                f"a drag of {length} bytes ({other} at offset 8), not under {MAX_DRAG}"
+            )
+        return self._skip(start, _DRAG_HEADER + length)
+
+    def _skip(self, start: int, size: int) -> tuple[Skipped, int] | None:
+        end = start + size
+        if end > len(self._buffer):
+            return None
+        return Skipped(self._buffer[start], size), end
 
     def _pasteboard(self, start: int) -> tuple[PasteboardContents, int] | None:
         buffer = self._buffer

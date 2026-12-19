@@ -322,6 +322,13 @@ class Session:
         if isinstance(message, stream.PasteboardContents):
             self._apply_pasteboard(message)
             return
+        if isinstance(message, stream.Skipped):
+            log.info(
+                "skipped message 0x%02x from the Mac, %d bytes",
+                message.kind,
+                message.size,
+            )
+            return
         if not isinstance(message, stream.FramebufferUpdate):
             # A bell, or an RFB cut text the Mac does not send.
             return

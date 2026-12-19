@@ -23,6 +23,11 @@ LAYOUT_BODY = b"layout"
 CURSOR_BODY = struct.pack(">II", 100, 3) + b"zzz"
 DISPLAY_INFO_BODY = struct.pack(">HHIH", 1440, 900, 0, 2) + bytes(2 * 0x1C)
 
+# A drag's header ends with the length of what follows; a user request's size
+# counts 14 bytes of its 18-byte header.
+DRAG = bytes([0x20, 0, 0, 0]) + struct.pack(">III", 7, 300, 5) + b"paths"
+USER_REQUEST = struct.pack(">BxH", 0x23, 14 + 6) + bytes(14) + b"\x02" * 6
+
 SAMPLE = (
     update(
         rect(
@@ -51,12 +56,15 @@ SAMPLE = (
     + b"\x02"
     + struct.pack(">BxxxI", 3, 5)
     + b"hello"
+    + DRAG
+    + USER_REQUEST
+    + b"\x02"
 )
 
 
 def check_sample(messages):
-    assert len(messages) == 4
-    first, misc, bell, cut = messages
+    assert len(messages) == 7
+    first, misc, bell, cut, drag, request, last = messages
     assert [r.encoding for r in first.rects] == [
         stream.DISPLAY_LAYOUT,
         stream.ADAPTIVE,
@@ -76,6 +84,9 @@ def check_sample(messages):
     assert misc == stream.MiscStatus(b"\x00\x00\x00\x02")
     assert bell == stream.Bell()
     assert cut == stream.ServerCutText(b"hello")
+    assert drag == stream.Skipped(0x20, len(DRAG))
+    assert request == stream.Skipped(0x23, len(USER_REQUEST))
+    assert last == stream.Bell()
 
 
 def test_whole_stream_at_once():
@@ -91,6 +102,17 @@ def test_one_byte_at_a_time():
         messages += parser.feed(SAMPLE[i : i + 1])
     check_sample(messages)
     assert parser.pending == 0
+
+
+def test_a_user_request_is_never_shorter_than_its_header():
+    data = struct.pack(">BxH", 0x23, 3) + bytes(14) + b"\x02"
+    assert stream.Parser().feed(data) == [stream.Skipped(0x23, 18), stream.Bell()]
+
+
+@pytest.mark.parametrize("sizes", [(0, 100 << 20), (100 << 20, 0)])
+def test_a_drag_apple_s_viewer_refuses_is_an_error(sizes):
+    with pytest.raises(ProtocolError, match="a drag of"):
+        stream.Parser().feed(bytes([0x20, 0, 0, 0]) + struct.pack(">III", 0, *sizes))
 
 
 def test_last_rect_ends_an_update_early():

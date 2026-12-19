@@ -236,6 +236,16 @@ def test_a_session_the_mac_s_user_ends_says_so():
     mac.join()
 
 
+def test_a_drag_on_the_mac_does_not_end_the_session():
+    drag = bytes([0x20, 0, 0, 0]) + struct.pack(">III", 0, 0, 3000) + bytes(3000)
+    mac = fakemac.FakeMac(drag + first_update())
+    updated = threading.Event()
+    with connect_to(mac, on_update=lambda _update: updated.set()) as session:
+        assert updated.wait(10), repr(session.error)
+        assert session.error is None
+    mac.join()
+
+
 def test_the_mac_s_keyboard_source_is_kept():
     name = b"com.apple.keylayout.German"
     body = struct.pack(">HIH", 1, 1, len(name)) + name

@@ -203,9 +203,18 @@ After the rekey, inside records:
 | `0x03` | ServerCutText | 3 pad, `u32` length, text |
 | `0x14` | MiscStatus | pad, `u16` length, then (length 4) a `u16` 1 and a `u16` command |
 | `0x1f` | pasteboard contents | see [The pasteboard](#the-pasteboard); only after a fetch |
+| `0x20` | a drag on the Mac | a 16-byte header with the type, then as many bytes as its `u32` at offset 12 says |
+| `0x23` | user request | an 18-byte header with the type, then what its `u16` at offset 2 counts past 14 |
 
 Apple's viewer closes the connection on a message type it does not know, and so does
 Pomona: there is no way to step over one.
+
+The last two come because the bitmap in `ViewerInfo`, copied from Apple's viewer, says
+the viewer takes them. A drag carries the dragged files' paths and image, and comes for a
+drag that never leaves the Mac. Apple's viewer closes the connection when the drag's
+`u32` at offset 8 or 12 is 100 MiB or more. Pomona reads both to their end and drops them.
+Their layouts are zDesk's reading of Apple's viewer. A NoMac Mac sent no drag for a text
+file moved on its desktop, to the screen's edge or into Terminal **[measured]**.
 
 A rectangle is a `u16` x, y, w, h and an `i32` encoding, then its body:
 
