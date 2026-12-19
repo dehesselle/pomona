@@ -9,7 +9,7 @@ resolver = "3"
 [workspace.package]
 # The package version: maturin takes it from pomona-native, which inherits it
 # from here. Bump it by hand for a release.
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [profile.release]
