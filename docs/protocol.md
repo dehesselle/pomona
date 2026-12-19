@@ -6,7 +6,7 @@ pasteboard.
 
 Apple documents none of it. Most of it comes from zDesk's
 [`docs/apple-vnc-889.md`](https://github.com/andrewtheguy/zdesk) (MIT, read at
-`2072baf3`), measured against macOS 26.5–26.6 Apple Virtualization guests. The rest was
+`a7cf9471`), measured against macOS 26.5–26.7 Apple Virtualization guests. The rest was
 measured by Pomona against NoMac Macs, which are the same kind of guest (macOS 26.6,
 `VirtualMac2,1`, 1440×900); those statements are marked **[measured]**. Nothing here was
 checked on a physical Mac, and a macOS update can change any of it.
@@ -377,6 +377,10 @@ shape; the old one stays until the tool ends. Apple's viewer shows the same.
   left are positive. Pomona sends the point delta, a tenth of it as lines, the
   continuous flag and no phase. It sends 40 points for a notch of a mouse wheel, which
   scrolled TextEdit by three lines, as a notch scrolls on Windows.
+  - **The axis** is chosen anew for each event: a scroll view that keeps to one axis, as
+    AppKit's do by default, moves each scroll only along the axis it is larger on, gesture
+    phases or not. A touchpad's swipe is rarely straight, so a sideways one stalls and
+    steps up and down unless the viewer holds it to one axis.
 - **Clicks** sent as plain pointer events carry no count, and the Mac makes a double-click
   of two on the same spot within its double-click interval. It reads that interval once
   at login, so a changed one is stale until the next. Apple's viewer sends presses and

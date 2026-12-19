@@ -39,6 +39,7 @@ use crate::clipboard::Pasteboard;
 use crate::gpu::{Frame, Gpu};
 use crate::keys::{KeyInput, Keyboard, Press};
 use crate::picture::Shared;
+use crate::scroll::Scroll;
 
 /// The narrowest the window gets, in pixels.
 const MIN_WIDTH: u32 = 320;
@@ -223,8 +224,7 @@ struct Pointer {
     buttons: u8,
     /// Moved since the Mac last heard.
     moved: bool,
-    /// Scrolling not yet sent, less than a point.
-    scroll: (f64, f64),
+    scroll: Scroll,
 }
 
 struct App {
@@ -513,13 +513,8 @@ impl App {
                 (-at.x / scale, -at.y / scale)
             }
         };
-        // What does not make a whole point waits for the next notch.
-        let (sx, sy) = (self.pointer.scroll.0 + dx, self.pointer.scroll.1 + dy);
-        let whole = (sx.trunc(), sy.trunc());
-        self.pointer.scroll = (sx - whole.0, sy - whole.1);
-        if whole != (0.0, 0.0) {
+        if let Some((dx, dy)) = self.pointer.scroll.add(dx, dy, Instant::now()) {
             self.send_motion(event_loop);
-            let (dx, dy) = (whole.0 as i32, whole.1 as i32);
             self.tell(event_loop, |py, f| f.call1(py, ("scroll", dx, dy, x, y)));
         }
     }

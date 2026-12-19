@@ -40,6 +40,7 @@ crates/pomona-native/         Rust: pomona._native
   keys.rs      keys as the Mac reads them
   clicks.rs    which click in a row a press is
   clipboard.rs the local pasteboard, text only (arboard)
+  scroll.rs    scrolling, held to one axis at a time
   grab.rs      the keys Windows would keep, grabbed (Windows only)
   frame.rs     the window held at the picture's shape while dragged (Windows only)
   icon.rs      the window's icon, drawn by code
@@ -164,6 +165,11 @@ the picture's pixels. The session sends them as they come.
 - **Pointer motion is coalesced.** Each call into Python takes the GIL, which the
   reader may hold for up to Python's switch interval, so the moves of one pass of the
   loop go out once, before the next key or click, rather than one call per move.
+- **A scroll is held to one axis** (`scroll.rs`), because the Mac picks an axis anew for
+  each scroll it gets, and a touchpad's swipe is rarely straight. The axis is decided
+  once four points have gathered, since Windows reports the two axes of one swipe as
+  separate events, and kept until 150 ms pass without a scroll. A diagonal scroll
+  therefore goes one way only.
 - **The Windows grab** (`grab.rs`) is a low-level keyboard hook on a thread of its own.
   While the window is in front, it takes the Windows keys, Alt-Tab, Alt-Esc, Alt-Space
   and Ctrl-Esc from Windows and queues them for the loop. Every other key goes through

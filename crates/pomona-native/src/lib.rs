@@ -17,6 +17,7 @@ mod icon;
 pub mod inflate;
 mod keys;
 mod picture;
+mod scroll;
 mod window;
 pub mod zrle;
 

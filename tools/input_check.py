@@ -11,8 +11,9 @@ sends keys and mouse events as a keyboard and mouse would, through SendInput
 on Windows and xdotool on X11: Shift-H, i, Shift-1, the Windows key, Alt-Tab
 (Windows only: on Linux the desktop keeps it), an ä, X held through two
 repeats, a left click, a right click and a double-click in the middle of the
-picture and one notch of the wheel down. Then it compares what the fake Mac received with what it
-should have, and checks that the system kept none of the keys: the window
+picture, one notch of the wheel down and, on Windows, a touchpad's slightly
+slanted swipe sideways. Then it compares what the fake Mac received with what
+it should have, and checks that the system kept none of the keys: the window
 must still be in front.
 
     python tools/input_check.py
@@ -40,7 +41,8 @@ EXTENDED = {VK_LWIN}
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x1, 0x2, 0x4
 MOUSE_LEFT = (0x2, 0x4)
 MOUSE_RIGHT = (0x8, 0x10)
-MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEEVENTF_ABSOLUTE = 0x1, 0x800, 0x8000
+MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x1, 0x800, 0x1000
+MOUSEEVENTF_ABSOLUTE = 0x8000
 
 
 class MOUSEINPUT(ctypes.Structure):
@@ -190,6 +192,10 @@ def drive(hwnd: int) -> dict:
     click(MOUSE_LEFT)
     click(MOUSE_LEFT)
     send(mouse(MOUSEEVENTF_WHEEL, -120))
+    time.sleep(0.5)
+    # One point down before each ten to the right, as Windows reports a swipe.
+    swipe = (mouse(MOUSEEVENTF_WHEEL, -3), mouse(MOUSEEVENTF_HWHEEL, 30))
+    send(*swipe, *swipe, *swipe)
     time.sleep(0.5)
     report["in front after"] = user32.GetForegroundWindow() == hwnd
     return report
@@ -361,6 +367,8 @@ def main() -> int:
         # an emulated scroll motion. winit 0.30 counts both; a mouse's notch
         # comes as the motion, and winit skips the emulated button.
         *([] if WINDOWS else [("scroll", 0, 40, x, y)]),
+        # The swipe keeps to its axis.
+        *([("scroll", 10, 0, x, y)] * 3 if WINDOWS else []),
     ]
     got = tidy(decode(mac))
     if not WINDOWS:
