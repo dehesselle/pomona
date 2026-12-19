@@ -96,9 +96,13 @@ the Mac's user ended is not followed.
 - **The connection dies without word**, the Mac gone from the network or a reset lost
   on the way: TCP keepalive probes it after 10 s without traffic, every 5 s, and the
   third unanswered probe, or the Mac's answer that the connection is gone, ends the
-  session with an `OSError` within about 25 s. A still screen sends nothing, so
-  without the probes a session that only reads would wait forever. The Mac's kernel
-  answers them, so a busy Mac does too.
+  session with an `OSError` within about 25 s. The Mac's kernel answers them, so a busy
+  Mac does too.
+- **The Mac stops answering**: the Mac sends a heartbeat every two seconds while it has
+  nothing else to send. Once a session has seen one, 20 s without a byte end it with a
+  `TimeoutError`, and the command reconnects. This is what notices a dead Mac behind an
+  ssh forward, where the keepalive probes are answered by the ssh at this end, and a
+  Screen Sharing that hangs while the Mac's kernel still answers.
 - **The stream cannot be read**: an unknown message, an unknown encoding, a record that
   fails its integrity check, or a second rekey end the session with a `ProtocolError`,
   because nothing after them can be trusted.

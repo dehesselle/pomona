@@ -13,6 +13,7 @@ pass unnoticed.
 
 import hashlib
 import secrets
+import select
 import socket
 import struct
 import threading
@@ -33,6 +34,8 @@ FLAGS = 0x12
 # Accepts every client message type; NO_SCROLL lacks the scroll message (0x17).
 COMMANDS = bytes([0xFF] * 16)
 NO_SCROLL = bytes([0xFF, 0xFF, 0xFE]) + bytes([0xFF] * 13)
+# MiscStatus 4, which a Mac sends when it has sent nothing for two seconds.
+HEARTBEAT = bytes.fromhex("1400000400010004")
 # A pasteboard with nothing on it: one item with no flavors.
 EMPTY_PASTEBOARD = bytes(4)
 PRELUDE = (
@@ -95,7 +98,8 @@ class FakeMac:
     when it next sends, but on macOS may never find while it only reads.
     Otherwise it waits for the client until `idle` seconds pass without a
     message, and answers a pasteboard fetch with `pasteboard`, an uncompressed
-    archive.
+    archive. With `beat`, it sends a heartbeat each time that many seconds pass
+    without a message, until the client closes.
     """
 
     def __init__(
@@ -111,6 +115,7 @@ class FakeMac:
         abort: bool = False,
         idle: float = 5.0,
         pasteboard: bytes = EMPTY_PASTEBOARD,
+        beat: float | None = None,
     ) -> None:
         self.stream = stream
         self.user, self.password = user, password
@@ -121,6 +126,7 @@ class FakeMac:
         self.abort = abort
         self.idle = idle
         self.pasteboard = pasteboard
+        self.beat = beat
         self.received: list[bytes] = []
         self.failure: BaseException | None = None
         self.signed_in = threading.Event()
@@ -212,6 +218,8 @@ class FakeMac:
         # with the client closing the connection.
         try:
             while True:
+                while self.beat and not select.select([conn], [], [], self.beat)[0]:
+                    conn.sendall(outbound.seal(HEARTBEAT))
                 message = inbound.open(conn)
                 self.received.append(message)
                 if message[0] == 0x0B:

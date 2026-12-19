@@ -183,8 +183,11 @@ After the rekey, inside records:
   33,333 µs is about 30 updates a second.
 - **`0xffffffff` turns the pushes off.** It is not a display id: `SetDisplay` picks the
   screen. iShareScreen's builder puts all-ones there, which disarms.
-- **A still screen sends nothing,** armed or not. Armed, the next change is pushed
+- **A still screen sends no updates,** armed or not. Armed, the next change is pushed
   however long the screen was still.
+- **The heartbeat** (`MiscStatus` 4, below) comes instead, every 2.1 s while nothing else
+  is sent, and goes on while the Mac's display sleeps (macOS 26.6.2) **[measured]**. A
+  Mac that sent one and then nothing at all has stopped answering.
 - **The Mac throttles itself** by how fast its socket drains: it holds the next update
   while more than a tenth of a second's worth of its estimate is still queued.
 - **The Mac reads nothing while it writes an update.** At interval 0, a viewer that

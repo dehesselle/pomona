@@ -24,6 +24,7 @@ import logging
 import queue
 import socket
 import struct
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ _WHEEL_DOWN = 0x10
 # MiscStatus commands acted on.
 _USER_ENDED = 1
 _PASTEBOARD_CHANGED = 2
+_HEARTBEAT = 4
 _USER_SESSION_CHANGED = 17
 _KEYBOARD_SOURCE = struct.Struct(">HIH")
 # Scale factors: the smallest asked for, and the least change worth asking.
@@ -60,6 +62,9 @@ _SCALE_STEP = 0.001
 # TCP keepalive: seconds without traffic before the first probe, seconds
 # between probes, and the unanswered probes that end the connection.
 KEEPALIVE = (10, 5, 3)
+# Seconds without a byte from a Mac that sends heartbeats before it counts as
+# gone. It sends one every two seconds while it has nothing else to send.
+SILENCE = 20.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +141,7 @@ class Session:
         self._finished = threading.Event()
         self._fetches = itertools.count(1)
         self._user_ended = False
+        self._beating = False
 
         # The pixel format and encodings go first, inside the record layer: a
         # list sent in cleartext got no Adaptive picture at all.
@@ -281,7 +287,7 @@ class Session:
 
     def _read(self) -> None:
         try:
-            while data := self._sock.recv(1 << 20):
+            while data := self._receive():
                 self.bytes_received += len(data)
                 for message in self._parser.feed(self._records_in.feed(data)):
                     self._handle(message)
@@ -298,6 +304,30 @@ class Session:
         finally:
             self._shut_down()
             self._finished.set()
+
+    def _receive(self) -> bytes:
+        try:
+            return self._sock.recv(1 << 20)
+        except (BlockingIOError, TimeoutError):
+            # SO_RCVTIMEO ran out, which Windows reports as a timeout and the
+            # others as a read that would block; or the keepalive probes did.
+            raise TimeoutError("the Mac stopped answering") from None
+
+    def _expect_heartbeats(self) -> None:
+        """Have a read that waits `SILENCE` seconds fail, now that the Mac is
+        known to send heartbeats. Keepalive does not find a Mac that is gone
+        behind an ssh forward: the ssh at this end answers its probes.
+
+        This limits the reader alone, and only while it waits. `settimeout`
+        would cut off the writer too, and a Mac writing updates can leave
+        input unread for longer."""
+        self._beating = True
+        if sys.platform == "win32":
+            limit = struct.pack("@L", round(SILENCE * 1000))
+        else:
+            seconds, rest = divmod(SILENCE, 1)
+            limit = struct.pack("@ll", int(seconds), round(rest * 1_000_000))
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, limit)
 
     def _ended(self, error: OSError | None) -> BaseException:
         """Why the Mac's end of the connection went away."""
@@ -377,6 +407,9 @@ class Session:
     def _misc_status(self, command: int | None) -> None:
         if command == _PASTEBOARD_CHANGED:
             self._send(messages.fetch_pasteboard(next(self._fetches)))
+        elif command == _HEARTBEAT:
+            if not self._beating:
+                self._expect_heartbeats()
         elif command == _USER_ENDED:
             # The Mac closes the connection next.
             log.info("the Mac's user ended the session")
@@ -526,8 +559,8 @@ def _keep_alive(sock: socket.socket) -> None:
     word ends the session: a Mac gone from the network, or a reset lost on the
     way, which a client on macOS can miss for as long as it only reads. The
     Mac's kernel answers the probes, not Screen Sharing, so a Mac busy writing
-    an update answers them too; and a still screen sends nothing for any
-    length of time."""
+    an update answers them too. Through an ssh forward they only reach the ssh
+    at this end; there the Mac's heartbeats tell (`_expect_heartbeats`)."""
     idle, interval, count = KEEPALIVE
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     # macOS names the idle time TCP_KEEPALIVE.

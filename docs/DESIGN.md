@@ -200,9 +200,12 @@ to one session's stream, and carried over they garbled the next one's picture. F
 same reason a session counts as ended for `wait()` only once its reader has stopped: the
 writer can find the connection dead while the reader is still drawing what came before
 it, and a session following then would share the decoders with it. The connection
-uses TCP keepalive, so that one dead without word ends too: nothing else would notice,
-since the reader waits for data and a still screen sends none. A client on macOS can
-miss even a reset while it sends nothing.
+uses TCP keepalive, so that one dead without word ends too; a client on macOS can miss
+even a reset while it sends nothing. Keepalive speaks only for the other end of the TCP
+connection, which through an ssh forward is the local ssh. So the first heartbeat the Mac
+sends also puts a limit on how long the reader waits for the next byte. The limit is the
+socket's receive timeout, not Python's, which would cut off the writer too: a busy Mac
+leaves input unread for longer than that.
 
 ## Build and version
 

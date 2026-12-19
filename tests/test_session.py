@@ -151,6 +151,35 @@ def test_the_session_ends_when_the_mac_vanishes(monkeypatch):
     mac.join()
 
 
+def test_a_mac_that_stops_answering_ends_the_session(monkeypatch):
+    monkeypatch.setattr(session_module, "SILENCE", 0.5)
+    mac = fakemac.FakeMac(fakemac.HEARTBEAT)
+    session = connect_to(mac)
+    assert session.wait(4), "the session never noticed the silence"
+    assert isinstance(session.error, TimeoutError)
+    assert worth_reconnecting(session.error)
+    session.close()
+    mac.join()
+
+
+def test_silence_from_a_mac_without_heartbeats_is_no_end(monkeypatch):
+    monkeypatch.setattr(session_module, "SILENCE", 0.5)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        assert not session.wait(1.5), repr(session.error)
+    assert session.error is None
+    mac.join()
+
+
+def test_heartbeats_keep_a_still_session_open(monkeypatch):
+    monkeypatch.setattr(session_module, "SILENCE", 1.0)
+    mac = fakemac.FakeMac(fakemac.HEARTBEAT, beat=0.2)
+    with connect_to(mac) as session:
+        assert not session.wait(3), repr(session.error)
+    assert session.error is None
+    mac.join()
+
+
 def first_update():
     """The fixture up to the end of its first update."""
     parser, fed = stream.Parser(), 0
