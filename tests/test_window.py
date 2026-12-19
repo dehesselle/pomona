@@ -34,12 +34,14 @@ def test_the_window_input_reaches_the_session():
     on_event("opened", "WARP", 1.5, 800, 600)
     on_event("key", 0xFFE7, True)
     on_event("pointer", 10, 20, 1)
+    on_event("pointer", 10, 20, 0, 2)
     on_event("scroll", 0, 40, 10, 20)
     on_event("pasteboard", "copied")
     on_event("something new", 1)
     assert session.calls == [
         ("key", 0xFFE7, True),
         ("pointer", 10, 20, 1),
+        ("pointer", 10, 20, 0, 2),
         ("scroll", 0, 40, 10, 20),
         ("set_pasteboard", "copied"),
     ]

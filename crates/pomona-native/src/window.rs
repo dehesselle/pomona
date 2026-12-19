@@ -12,7 +12,8 @@
 //! Input goes to Python as it happens, as `on_event("key", keysym, down)`,
 //! `on_event("pointer", x, y, buttons)` and `on_event("scroll", dx, dy, x,
 //! y)`, positions in the picture's pixels, buttons as RFB numbers them, scroll
-//! distances in points. Pointer motion is coalesced: what moved during one
+//! distances in points. A press or a release is a pointer event with one more
+//! argument, which click in a row it belongs to. Pointer motion is coalesced: what moved during one
 //! pass of the loop goes out once, before the next key or click.
 //!
 //! The loop holds no GIL. It takes it only to tell Python about the window
@@ -20,6 +21,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use pyo3::prelude::*;
 use winit::application::ApplicationHandler;
@@ -32,6 +34,7 @@ use winit::keyboard::PhysicalKey;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CustomCursor, Window, WindowButtons, WindowId};
 
+use crate::clicks::{Clicks, Limits};
 use crate::clipboard::Pasteboard;
 use crate::gpu::{Frame, Gpu};
 use crate::keys::{KeyInput, Keyboard, Press};
@@ -213,6 +216,9 @@ fn window_error(message: String) -> PyErr {
 struct Pointer {
     /// Where it is on the picture, once it has been over the window.
     position: Option<(u16, u16)>,
+    /// Where it is in the window, in the window's pixels.
+    in_window: (f64, f64),
+    clicks: Clicks,
     /// RFB's button bits: 1 left, 2 middle, 4 right.
     buttons: u8,
     /// Moved since the Mac last heard.
@@ -466,7 +472,8 @@ impl App {
         }
         if self.pointer.buttons != 0 {
             self.pointer.buttons = 0;
-            self.send_pointer(event_loop);
+            let clicks = self.pointer.clicks.release_all();
+            self.send_click(event_loop, clicks);
         }
     }
 
@@ -475,6 +482,15 @@ impl App {
         if let Some((x, y)) = self.pointer.position {
             let buttons = self.pointer.buttons;
             self.tell(event_loop, |py, f| f.call1(py, ("pointer", x, y, buttons)));
+        }
+    }
+
+    /// A press or a release, as part of `clicks` clicks in a row.
+    fn send_click(&mut self, event_loop: &ActiveEventLoop, clicks: u8) {
+        self.pointer.moved = false;
+        if let Some((x, y)) = self.pointer.position {
+            let buttons = self.pointer.buttons;
+            self.tell(event_loop, |py, f| f.call1(py, ("pointer", x, y, buttons, clicks)));
         }
     }
 
@@ -614,6 +630,7 @@ impl ApplicationHandler<Wake> for App {
                 self.release_everything(event_loop);
             }
             WindowEvent::CursorMoved { position, .. } => {
+                self.pointer.in_window = (position.x, position.y);
                 let at = self
                     .gpu
                     .as_ref()
@@ -630,11 +647,19 @@ impl ApplicationHandler<Wake> for App {
                     MouseButton::Right => 0x04,
                     _ => return,
                 };
-                match state {
-                    ElementState::Pressed => self.pointer.buttons |= bit,
-                    ElementState::Released => self.pointer.buttons &= !bit,
-                }
-                self.send_pointer(event_loop);
+                let clicks = match state {
+                    ElementState::Pressed => {
+                        self.pointer.buttons |= bit;
+                        let scale = self.gpu.as_ref().map_or(1.0, |gpu| gpu.window.scale_factor());
+                        let (at, limits) = (self.pointer.in_window, Limits::system(scale));
+                        self.pointer.clicks.press(bit, at, Instant::now(), limits)
+                    }
+                    ElementState::Released => {
+                        self.pointer.buttons &= !bit;
+                        self.pointer.clicks.release(bit)
+                    }
+                };
+                self.send_click(event_loop, clicks);
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(event_loop, delta),
             WindowEvent::RedrawRequested => {

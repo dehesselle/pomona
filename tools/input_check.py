@@ -10,8 +10,8 @@ window"). It opens the window on the fake Mac, brings it to the front, and
 sends keys and mouse events as a keyboard and mouse would, through SendInput
 on Windows and xdotool on X11: Shift-H, i, Shift-1, the Windows key, Alt-Tab
 (Windows only: on Linux the desktop keeps it), an ä, X held through two
-repeats, a left and a right click in the middle of the picture and one notch
-of the wheel down. Then it compares what the fake Mac received with what it
+repeats, a left click, a right click and a double-click in the middle of the
+picture and one notch of the wheel down. Then it compares what the fake Mac received with what it
 should have, and checks that the system kept none of the keys: the window
 must still be in front.
 
@@ -187,6 +187,8 @@ def drive(hwnd: int) -> dict:
     move_to(middle.x, middle.y)
     click(MOUSE_LEFT)
     click(MOUSE_RIGHT)
+    click(MOUSE_LEFT)
+    click(MOUSE_LEFT)
     send(mouse(MOUSEEVENTF_WHEEL, -120))
     time.sleep(0.5)
     report["in front after"] = user32.GetForegroundWindow() == hwnd
@@ -228,7 +230,7 @@ def drive_x11(window: int) -> dict:
     xdotool("mousemove", str(x + width // 2), str(y + height // 2))
     time.sleep(0.05)
     # Buttons 1 and 3 are left and right; 5 is a notch of the wheel down.
-    for button in ("1", "3", "5"):
+    for button in ("1", "3", "1", "1", "5"):
         xdotool("click", button)
         time.sleep(0.05)
     time.sleep(0.5)
@@ -236,15 +238,18 @@ def drive_x11(window: int) -> dict:
     return report
 
 
-def decode(received: list[bytes]) -> list[tuple]:
+def decode(mac) -> list[tuple]:
     """The input among what the Mac received."""
     events = []
-    for message in received:
+    for message in mac.received:
         if message[0] == 0x04:
             down, keysym = struct.unpack(">BxxI", message[1:8])
             events.append(("key", hex(keysym), bool(down)))
         elif message[0] == 0x05:
             events.append(("pointer", *struct.unpack(">BHH", message[1:6])))
+        elif message[0] == 0x10:
+            mask, x, y, clicks = mac.click(message)
+            events.append(("click", mask, clicks, x, y))
         elif message[0] == 0x17:
             # The point deltas, which count up and left as positive.
             dx, dy = struct.unpack(">ii", message[26:34])
@@ -257,12 +262,7 @@ def tidy(events: list[tuple]) -> list[tuple]:
     """Without plain moves, which come as timing has it: the pointer hovers
     as the window opens, and a move may go out alone or with the click after
     it. Where the pointer went shows in the clicks and releases."""
-    tidied = []
-    for event in events:
-        released = tidied and tidied[-1][0] == "pointer" and tidied[-1][1] != 0
-        if event[:2] != ("pointer", 0) or released:
-            tidied.append(event)
-    return tidied
+    return [event for event in events if event[:2] != ("pointer", 0)]
 
 
 def three_repeats(events: list[tuple]) -> list[tuple]:
@@ -346,18 +346,23 @@ def main() -> int:
         ("key", "0x78", False),
         ("key", "0x78", True),
         ("key", "0x78", False),
-        ("pointer", 1, x, y),
-        ("pointer", 0, x, y),
+        # The button, then which click in a row it is.
+        ("click", 1, 1, x, y),
+        ("click", 0, 1, x, y),
         # Right is the Mac's button 2.
-        ("pointer", 2, x, y),
-        ("pointer", 0, x, y),
+        ("click", 2, 1, x, y),
+        ("click", 0, 1, x, y),
+        ("click", 1, 1, x, y),
+        ("click", 0, 1, x, y),
+        ("click", 1, 2, x, y),
+        ("click", 0, 2, x, y),
         ("scroll", 0, 40, x, y),
         # xdotool's notch is a press of button 5, for which the X server adds
         # an emulated scroll motion. winit 0.30 counts both; a mouse's notch
         # comes as the motion, and winit skips the emulated button.
         *([] if WINDOWS else [("scroll", 0, 40, x, y)]),
     ]
-    got = tidy(decode(mac.received))
+    got = tidy(decode(mac))
     if not WINDOWS:
         got = three_repeats(got)
     for event in got:

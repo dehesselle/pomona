@@ -157,7 +157,7 @@ All of Pomona's own errors derive from `PomonaError`. A session's `error` can al
 | `error` | why it ended, if not by `close()` |
 | `close()` | end it, after sending the input already queued |
 | `key(keysym, down)` | press or release the key of an X11 keysym, as the Mac reads it |
-| `pointer(x, y, buttons)` | move the pointer with `LEFT`, `MIDDLE`, `RIGHT` held |
+| `pointer(x, y, buttons, clicks)` | move the pointer with `LEFT`, `MIDDLE`, `RIGHT` held; `clicks` is optional |
 | `scroll(dx, dy, x, y)` | scroll by points, positive right and down |
 
 - `on_update` and `on_pasteboard` run on the session's reader thread. Keep them short:
@@ -165,6 +165,9 @@ All of Pomona's own errors derive from `PomonaError`. A session's `error` can al
 - The Mac reports text you gave it with `set_pasteboard` back as a change of its own.
 - Positions are framebuffer pixels. The session converts them for a Mac that scales
   its framebuffer, and swaps right and middle buttons the way the Mac expects.
+- For a press or a release, `clicks` says which click in a row it is: 2 for both the second
+  press of a double-click and its release. Without it, the Mac works that out from the
+  time between clicks, by the interval that was set when its user logged in.
 - Keysyms go out as given, and the Mac reads them its own way
   ([protocol.md](protocol.md#input)): `Meta_L` (`0xffe7`) is Option, `Super_L`
   (`0xffeb`) and `Alt_L` both Command. Send characters beyond ASCII as Unicode keysyms

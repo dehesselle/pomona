@@ -377,8 +377,21 @@ shape; the old one stays until the tool ends. Apple's viewer shows the same.
   left are positive. Pomona sends the point delta, a tenth of it as lines, the
   continuous flag and no phase. It sends 40 points for a notch of a mouse wheel, which
   scrolled TextEdit by three lines, as a notch scrolls on Windows.
-- **Double-click** is decided by the Mac from clicks on the same spot within its
-  double-click interval, which it reads once at login.
+- **Clicks** sent as plain pointer events carry no count, and the Mac makes a double-click
+  of two on the same spot within its double-click interval. It reads that interval once
+  at login, so a changed one is stale until the next. Apple's viewer sends presses and
+  releases with their click count instead, and the Mac then posts them with that count
+  and combines nothing itself. The message is the encrypted input event (`0x10`), when
+  ServerInit's bitmap lists it, 18 bytes: the type, a byte of `1 | count << 1` with a
+  count up to 7, and one AES-128 block in ECB under the **rekey's** key, not the one from
+  the sign-in. In the block, byte 10 is `0xff` to mark a pointer event, byte 11 the mask
+  as above, bytes 12–15 x and y as `u16`s. Bytes 6–9 are the viewer's clock, and all ones
+  have the Mac take the time itself. The rest is zero. A release repeats its press's
+  count. Moves stay plain pointer events.
+
+  On a NoMac Mac (macOS 26.6.2), clicks counted 1 and 2 selected a word in TextEdit even
+  1.5 s apart, and clicks counted 1 and 1 selected none 0.1 s apart. Plain clicks did up
+  to 0.3 s apart, and did not at 1.5 s **[measured]**.
 
 ## The pasteboard
 

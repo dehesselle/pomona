@@ -117,6 +117,37 @@ def test_input_goes_out_in_order_with_the_buttons_swapped():
     ]
 
 
+def test_a_click_goes_out_with_its_count():
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        session.pointer(10, 20, RIGHT, 1)
+        session.pointer(10, 20, 0, 1)
+        session.pointer(300, 400, LEFT, 2)
+        session.pointer(300, 400, 0, 2)
+        session.pointer(300, 400, LEFT, 12)
+    mac.join()
+    assert [mac.click(message) for message in mac.received[2:]] == [
+        (0x02, 10, 20, 1),
+        (0x00, 10, 20, 1),
+        (0x01, 300, 400, 2),
+        (0x00, 300, 400, 2),
+        # As many as the message can count.
+        (0x01, 300, 400, 7),
+    ]
+
+
+def test_a_mac_that_takes_no_click_count_gets_plain_clicks():
+    mac = fakemac.FakeMac(commands=fakemac.NO_CLICKS)
+    with connect_to(mac) as session:
+        session.pointer(10, 20, LEFT, 2)
+        session.pointer(10, 20, 0, 2)
+    mac.join()
+    assert mac.received[2:] == [
+        messages.pointer_event(0x01, 10, 20),
+        messages.pointer_event(0x00, 10, 20),
+    ]
+
+
 def test_a_mac_without_the_scroll_message_gets_a_wheel_pulse():
     mac = fakemac.FakeMac(commands=fakemac.NO_SCROLL)
     with connect_to(mac) as session:

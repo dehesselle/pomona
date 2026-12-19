@@ -6,6 +6,7 @@
 //! window.
 
 pub mod canvas;
+mod clicks;
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod frame;

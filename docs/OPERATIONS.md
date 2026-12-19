@@ -51,6 +51,9 @@ of an interval is that a moving window arrives in strips captured at different m
   once for each pass of the window's loop, the last position only. Clicks land where the
   pointer is on the picture, through the window's scaling; over the letterbox they land
   on the picture's nearest edge.
+- **A double-click is the client's.** Pomona counts clicks by the double-click time and
+  distance set in Windows, or 500 ms and four points elsewhere, and tells the Mac the
+  count. The Mac's own setting does not matter.
 - **A held key repeats** at the local keyboard's rate, each repeat a release and a press,
   because the Mac repeats nothing itself.
 - **Losing the focus releases** every key and button held, for the Mac too: a key held

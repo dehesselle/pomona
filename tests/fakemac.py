@@ -34,6 +34,8 @@ FLAGS = 0x12
 # Accepts every client message type; NO_SCROLL lacks the scroll message (0x17).
 COMMANDS = bytes([0xFF] * 16)
 NO_SCROLL = bytes([0xFF, 0xFF, 0xFE]) + bytes([0xFF] * 13)
+# Lacks the encrypted input event (0x10), which carries click counts.
+NO_CLICKS = bytes([0xFF, 0xFF, 0x7F]) + bytes([0xFF] * 13)
 # MiscStatus 4, which a Mac sends when it has sent nothing for two seconds.
 HEARTBEAT = bytes.fromhex("1400000400010004")
 # A pasteboard with nothing on it: one item with no flavors.
@@ -128,12 +130,24 @@ class FakeMac:
         self.pasteboard = pasteboard
         self.beat = beat
         self.received: list[bytes] = []
+        self.key = b""
         self.failure: BaseException | None = None
         self.signed_in = threading.Event()
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port = self._listener.getsockname()[1]
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
+
+    def click(self, message: bytes) -> tuple[int, int, int, int]:
+        """The mask, x, y and click count of an encrypted input event."""
+        assert len(message) == 18 and message[0] == 0x10
+        assert message[1] & 0xF1 == 1, "no click count"
+        block = Cipher(algorithms.AES(self.key), modes.ECB()).decryptor()
+        plain = block.update(message[2:])
+        # No key, no time of the client's, and the mark of a pointer event.
+        assert plain[:11] == bytes(6) + b"\xff" * 5
+        x, y = int.from_bytes(plain[12:14], "big"), int.from_bytes(plain[14:], "big")
+        return plain[11], x, y, message[1] >> 1
 
     def join(self, timeout: float = 10) -> None:
         self._thread.join(timeout)
@@ -191,6 +205,7 @@ class FakeMac:
         if self.misc_status_before_rekey:
             conn.sendall(struct.pack(">BxH", 0x14, 4) + b"\0\0\0\2")
         key, iv = secrets.token_bytes(16), secrets.token_bytes(16)
+        self.key = key
         wrapped = ecb.encryptor().update(key + iv)
         conn.sendall(
             struct.pack(">BxHHHHHi", 0, 1, 0, 0, 0, 0, 0x44F)

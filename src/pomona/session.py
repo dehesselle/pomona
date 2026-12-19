@@ -125,6 +125,8 @@ class Session:
         self.error: BaseException | None = None
         self._sock = sock
         self._push_interval_us = push_interval_us
+        # What a click with its count is encrypted under.
+        self._click_key = keys[0]
         self._records_in = RecordReader(*keys)
         self._records_out = RecordWriter(*keys)
         self._parser = stream.Parser()
@@ -195,8 +197,15 @@ class Session:
         """Press or release the key of an X11 keysym."""
         self._send(messages.key_event(keysym, down))
 
-    def pointer(self, x: int, y: int, buttons: int = 0) -> None:
-        """Move the pointer, with `buttons` (LEFT, MIDDLE, RIGHT) held."""
+    def pointer(
+        self, x: int, y: int, buttons: int = 0, clicks: int | None = None
+    ) -> None:
+        """Move the pointer, with `buttons` (LEFT, MIDDLE, RIGHT) held.
+
+        For a press or a release, `clicks` says which click in a row it
+        belongs to, 2 for a double-click's second. Without it the Mac decides
+        that itself, by a double-click interval it read when its user logged
+        in."""
         # On 003.889 the Mac reads the mask as macOS button numbers: right and
         # middle swap places.
         mask = (
@@ -204,7 +213,11 @@ class Session:
             | (0x02 if buttons & RIGHT else 0)
             | (0x04 if buttons & MIDDLE else 0)
         )
-        self._send(messages.pointer_event(mask, *self._unscaled(x, y)))
+        x, y = self._unscaled(x, y)
+        if clicks is not None and self.server.accepts(messages.ENCRYPTED_INPUT):
+            self._send(messages.click_event(self._click_key, mask, x, y, clicks))
+        else:
+            self._send(messages.pointer_event(mask, x, y))
 
     def scroll(self, dx: int, dy: int, x: int, y: int) -> None:
         """Scroll by `dx`, `dy` points (positive right and down) at `x`, `y`."""

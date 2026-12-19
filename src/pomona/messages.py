@@ -11,6 +11,8 @@ measurement wins.
 
 import struct
 
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
 from pomona import pasteboard, stream
 
 # What a Standard session advertises. The Mac codes every picture in the first
@@ -43,11 +45,15 @@ AUTO_FRAMEBUFFER_UPDATE = 0x09
 SET_MODE = 0x0A
 FETCH_PASTEBOARD = 0x0B
 SET_DISPLAY = 0x0D
+ENCRYPTED_INPUT = 0x10
 SET_ENCRYPTION = 0x12
 AUTO_PASTEBOARD = 0x15
 EVENT_2 = 0x17
 PASTEBOARD = 0x1F
 VIEWER_INFO = 0x21
+
+# The most clicks in a row that `click_event` can count.
+MAX_CLICKS = 7
 
 # AutoFrameBufferUpdate's interval that turns the Mac's pushes off.
 PUSHES_OFF = 0xFFFFFFFF
@@ -133,6 +139,20 @@ def pointer_event(mask: int, x: int, y: int) -> bytes:
     """`mask` as the Mac reads it on 003.889: bit 0 left, bit 1 right, bit 2
     middle (macOS button numbers), bits 3 and 4 a wheel pulse up and down."""
     return struct.pack(">BBHH", POINTER_EVENT, mask, x, y)
+
+
+def click_event(key: bytes, mask: int, x: int, y: int, clicks: int) -> bytes:
+    """A press or release as part of a run of `clicks` clicks: 2 for a
+    double-click's second press and its release. The Mac takes the count as
+    given, where it would work one out itself for a `pointer_event`.
+
+    The encrypted input event: one block in ECB under `key`, the rekey's.
+    """
+    # Bytes 6 to 9 are a time of the viewer's; all ones leave it to the Mac.
+    block = struct.pack(">6xIBBHH", 0xFFFFFFFF, 0xFF, mask, x, y)
+    encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+    counted = 1 | min(max(clicks, 1), MAX_CLICKS) << 1
+    return bytes((ENCRYPTED_INPUT, counted)) + encryptor.update(block)
 
 
 def scroll_wheel(dx: int, dy: int, x: int, y: int) -> bytes:

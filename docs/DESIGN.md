@@ -38,6 +38,7 @@ crates/pomona-native/         Rust: pomona._native
   picture.rs   Picture, the canvas as Python sees it, and run_window
   window.rs    the window: winit's event loop, wake-ups, the cursor, input
   keys.rs      keys as the Mac reads them
+  clicks.rs    which click in a row a press is
   clipboard.rs the local pasteboard, text only (arboard)
   grab.rs      the keys Windows would keep, grabbed (Windows only)
   frame.rs     the window held at the picture's shape while dragged (Windows only)
@@ -147,6 +148,10 @@ The window turns winit's events into what the session sends: `on_event("key", ke
 down)`, `("pointer", x, y, buttons)` and `("scroll", dx, dy, x, y)`, with positions in
 the picture's pixels. The session sends them as they come.
 
+- **Clicks are counted here** (`clicks.rs`), because the Mac would count them by an
+  interval it read at its user's login. Presses and releases come as a `"pointer"` event
+  with the count as one more argument. What makes a double-click is the client's to say:
+  Windows's own interval and distance, elsewhere 500 ms and four points.
 - **Keys are mapped in Rust** (`keys.rs`), where winit's events are, because a key's
   release must send what its press sent: Shift may change between the two. A press
   sends the character the local layout made, dead keys composed in, so any keyboard
