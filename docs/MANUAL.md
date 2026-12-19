@@ -158,7 +158,7 @@ All of Pomona's own errors derive from `PomonaError`. A session's `error` can al
 | `close()` | end it, after sending the input already queued |
 | `key(keysym, down)` | press or release the key of an X11 keysym, as the Mac reads it |
 | `pointer(x, y, buttons, clicks)` | move the pointer with `LEFT`, `MIDDLE`, `RIGHT` held; `clicks` is optional |
-| `scroll(dx, dy, x, y)` | scroll by points, positive right and down |
+| `scroll(dx, dy, x, y)` | scroll by points, positive right and down; 20 points or more go out in four parts over 60 ms |
 
 - `on_update` and `on_pasteboard` run on the session's reader thread. Keep them short:
   while they run, nothing is read from the Mac, and the Mac then stops reading input.

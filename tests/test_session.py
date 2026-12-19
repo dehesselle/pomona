@@ -8,6 +8,7 @@ import hashlib
 import socket
 import struct
 import threading
+import time
 from pathlib import Path
 
 import fakemac
@@ -106,14 +107,122 @@ def test_input_goes_out_in_order_with_the_buttons_swapped():
         session.key(0x61, False)
         session.pointer(10, 20, LEFT | RIGHT)
         session.pointer(10, 20, MIDDLE)
-        session.scroll(0, 30, 10, 20)
+        session.scroll(0, 10, 10, 20)
     mac.join()
     assert mac.received[2:] == [
         messages.key_event(0x61, True),
         messages.key_event(0x61, False),
         messages.pointer_event(0x03, 10, 20),
         messages.pointer_event(0x04, 10, 20),
-        messages.scroll_wheel(0, 30, 10, 20),
+        messages.scroll_wheel(0, 10, 10, 20),
+    ]
+
+
+def wait_until(condition):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, "waited in vain"
+        time.sleep(0.005)
+
+
+def test_a_notch_goes_out_in_steps_the_mac_draws_one_by_one():
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        started = time.monotonic()
+        session.scroll(0, -42, 10, 20)
+        wait_until(lambda: len(mac.received) == 6)
+        assert time.monotonic() - started >= 3 * session_module.SCROLL_PAUSE
+    mac.join()
+    assert mac.received[2:6] == [
+        messages.scroll_wheel(0, dy, 10, 20) for dy in (-11, -11, -10, -10)
+    ]
+
+
+def test_the_pointer_moves_aside_and_back_after_a_scroll(monkeypatch):
+    monkeypatch.setattr(session_module, "SCROLL_PAUSE", 0.001)
+    monkeypatch.setattr(session_module, "NUDGES", 4)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        session.scroll(0, 10, 10, 20)
+        wait_until(lambda: len(mac.received) == 7)
+        session.scroll(0, 10, 0, 20)
+        wait_until(lambda: len(mac.received) == 12)
+    mac.join()
+    assert mac.received[2:] == [
+        messages.scroll_wheel(0, 10, 10, 20),
+        *[messages.pointer_event(0, x, 20) for x in (9, 10, 9, 10)],
+        messages.scroll_wheel(0, 10, 0, 20),
+        *[messages.pointer_event(0, x, 20) for x in (1, 0, 1, 0)],
+    ]
+
+
+def test_the_pointer_is_moved_around_where_it_went_since(monkeypatch):
+    monkeypatch.setattr(session_module, "SCROLL_PAUSE", 0.3)
+    monkeypatch.setattr(session_module, "NUDGES", 2)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        session.scroll(0, 10, 10, 20)
+        session.pointer(50, 60)
+        wait_until(lambda: len(mac.received) == 6)
+    mac.join()
+    assert mac.received[3:] == [messages.pointer_event(0, x, 60) for x in (50, 49, 50)]
+
+
+def test_no_move_after_a_scroll_releases_a_button(monkeypatch):
+    monkeypatch.setattr(session_module, "SCROLL_PAUSE", 0.001)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        session.scroll(0, 10, 10, 20)
+        session.pointer(10, 20, LEFT, 1)
+        session.scroll(0, 10, 10, 20)
+        time.sleep(0.2)
+    mac.join()
+    press = next(i for i, m in enumerate(mac.received) if m[0] == 0x10)
+    assert mac.received[press + 1 :] == [messages.scroll_wheel(0, 10, 10, 20)]
+
+
+def test_notches_in_a_row_share_their_steps(monkeypatch):
+    monkeypatch.setattr(session_module, "SCROLL_PAUSE", 0.5)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        for _ in range(3):
+            session.scroll(0, 40, 10, 20)
+        wait_until(lambda: len(mac.received) == 4)
+    mac.join()
+    # Closing sends what is left at once.
+    assert mac.received[2:] == [
+        messages.scroll_wheel(0, dy, 10, 20) for dy in (10, 28, 82)
+    ]
+
+
+def test_a_notch_is_through_before_a_key_a_click_or_another_scroll(monkeypatch):
+    monkeypatch.setattr(session_module, "SCROLL_PAUSE", 60)
+    mac = fakemac.FakeMac()
+    with connect_to(mac) as session:
+        session.scroll(0, 40, 10, 20)
+        session.key(0x61, True)
+        session.scroll(0, 40, 10, 20)
+        session.pointer(10, 20, LEFT)
+        session.scroll(0, 40, 10, 20)
+        session.scroll(10, 0, 10, 20)
+        session.scroll(0, 40, 10, 20)
+        session.pointer(11, 20)
+    mac.join()
+    first, rest = (messages.scroll_wheel(0, dy, 10, 20) for dy in (10, 30))
+    assert mac.received[2:] == [
+        first,
+        rest,
+        messages.key_event(0x61, True),
+        first,
+        rest,
+        messages.pointer_event(0x01, 10, 20),
+        first,
+        rest,
+        messages.scroll_wheel(10, 0, 10, 20),
+        first,
+        # A move does not wait for the scroll.
+        messages.pointer_event(0x00, 11, 20),
+        rest,
     ]
 
 

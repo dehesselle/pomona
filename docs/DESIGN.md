@@ -60,9 +60,9 @@ A session has two threads of its own, and the caller's.
 - **The reader** takes bytes off the socket, opens records, parses messages and decodes
   rectangles onto the picture. It decodes with the GIL released, and waits on nothing
   else. When the session ends, it records why in `Session.error`.
-- **The writer** sends whatever is queued for the Mac, in order, through the record
-  layer's sending side. Everything the session sends goes through its queue, so the
-  sequence numbers stay in step.
+- **The writer** sends whatever is queued for the Mac, in order but for the rest of a
+  scroll ([Input](#input)), through the record layer's sending side. Everything the
+  session sends goes through its queue, so the sequence numbers stay in step.
 - **The caller** sends input by queueing it, which never blocks. With a window, the
   caller is the window's event loop, on the thread that called `run_window`.
 
@@ -147,7 +147,7 @@ How it runs:
 
 The window turns winit's events into what the session sends: `on_event("key", keysym,
 down)`, `("pointer", x, y, buttons)` and `("scroll", dx, dy, x, y)`, with positions in
-the picture's pixels. The session sends them as they come.
+the picture's pixels. The session sends them as they come, but for a long scroll.
 
 - **Clicks are counted here** (`clicks.rs`), because the Mac would count them by an
   interval it read at its user's login. Presses and releases come as a `"pointer"` event
@@ -170,6 +170,15 @@ the picture's pixels. The session sends them as they come.
   once four points have gathered, since Windows reports the two axes of one swipe as
   separate events, and kept until 150 ms pass without a scroll. A diagonal scroll
   therefore goes one way only.
+- **A notch is spread out** by the session's writer (`session.py`), because the Mac's
+  capture can hold a lone change back until the next one
+  ([protocol.md](protocol.md#a-lone-change-can-come-late)). A scroll of 20 points or more
+  goes out in four parts 20 ms apart. After any scroll, the pointer moves a point aside
+  and back for a third of a second, unless a button is held, which such a move would
+  release. The writer does it because it can wait without holding up the window, and so
+  that callers of `Session.scroll` get it too. Scrolls that come meanwhile join the rest.
+  A key or a click sends the rest first, so it finds the Mac scrolled as far as the user
+  scrolled; moves and requests overtake it. A touchpad's small scrolls go out whole.
 - **The Windows grab** (`grab.rs`) is a low-level keyboard hook on a thread of its own.
   While the window is in front, it takes the Windows keys, Alt-Tab, Alt-Esc, Alt-Space
   and Ctrl-Esc from Windows and queues them for the loop. Every other key goes through

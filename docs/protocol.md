@@ -197,6 +197,37 @@ After the rekey, inside records:
 - Each update carries one rectangle, read off the screen as it is sent, so a moving
   window comes as strips with no frame boundary on the wire.
 
+### A lone change can come late
+
+The Mac can hold a single change on a still screen back until the screen changes again,
+and then sends both. Seen on two NoMac Macs (macOS 26.6.2) **[measured]**; whether a
+physical Mac does it is not known.
+
+- **It is the capture, not the input.** An app on the Mac got every scroll about 90 ms
+  after it was sent and moved its view 20 ms later, and the Mac's own `screencapture`
+  showed it, while Screen Sharing sent nothing until the next change. Changes an app made
+  by itself, with no input, came late as well.
+- **Nothing asked for brings it out reliably:** not an incremental or a full
+  `FramebufferUpdateRequest`, arming again, a pointer event or a key. The full request was
+  mostly answered with the old picture. Push intervals of 0, 16,666 and 33,333 µs, pushes
+  off with a request always open, Adaptive and zlib all do it.
+- **Several changes in a row do,** if they are a frame or more apart: two scrolls within
+  10 ms count as one. Spreading one scroll over up to eight, 20 to 40 ms apart, still lost
+  the end of about one in ten.
+- **What Pomona does:** four scrolls 20 ms apart, then 16 moves of the pointer, a point
+  aside and back, at the same pace. Single notches of 40 points, 0.05 to 1.2 s after the
+  last one had shown:
+
+  | Sent as | Shown in full within 0.8 s |
+  | --- | --- |
+  | one scroll | 4 of 70 |
+  | four scrolls | 185 of 210 |
+  | one scroll, then 15 or 30 moves | 94 of 100 |
+  | four scrolls, then 16 moves | 280 of 280 |
+
+- **A run of small scrolls,** as a touchpad sends, mostly shows to its end by itself: 40
+  of 40 runs of five without the moves, and 38 of 40 with them.
+
 ## The server's stream
 
 | Type | Message | Body |
@@ -376,7 +407,8 @@ shape; the old one stays until the tool ends. Apple's viewer shows the same.
   scroll count, `u32` flags (2 is continuous), and the pointer's `u16` x and y. Up and
   left are positive. Pomona sends the point delta, a tenth of it as lines, the
   continuous flag and no phase. It sends 40 points for a notch of a mouse wheel, which
-  scrolled TextEdit by three lines, as a notch scrolls on Windows.
+  scrolled TextEdit by three lines, as a notch scrolls on Windows. The notch goes out in
+  parts, because [a lone change can come late](#a-lone-change-can-come-late).
   - **The axis** is chosen anew for each event: a scroll view that keeps to one axis, as
     AppKit's do by default, moves each scroll only along the axis it is larger on, gesture
     phases or not. A touchpad's swipe is rarely straight, so a sideways one stalls and

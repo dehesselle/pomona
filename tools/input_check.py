@@ -264,6 +264,19 @@ def decode(mac) -> list[tuple]:
     return events
 
 
+def whole_scrolls(events: list[tuple]) -> list[tuple]:
+    """Scrolls along one axis in a row as one: the session sends a notch in
+    steps, and joins notches that come close together."""
+    kept: list[tuple] = []
+    for event in events:
+        last = kept[-1] if kept else ("",)
+        if event[0] == last[0] == "scroll" and (not event[1]) == (not last[1]):
+            kept[-1] = ("scroll", last[1] + event[1], last[2] + event[2], *event[3:])
+        else:
+            kept.append(event)
+    return kept
+
+
 def tidy(events: list[tuple]) -> list[tuple]:
     """Without plain moves, which come as timing has it: the pointer hovers
     as the window opens, and a move may go out alone or with the click after
@@ -362,15 +375,14 @@ def main() -> int:
         ("click", 0, 1, x, y),
         ("click", 1, 2, x, y),
         ("click", 0, 2, x, y),
-        ("scroll", 0, 40, x, y),
         # xdotool's notch is a press of button 5, for which the X server adds
         # an emulated scroll motion. winit 0.30 counts both; a mouse's notch
         # comes as the motion, and winit skips the emulated button.
-        *([] if WINDOWS else [("scroll", 0, 40, x, y)]),
+        ("scroll", 0, 40 if WINDOWS else 80, x, y),
         # The swipe keeps to its axis.
-        *([("scroll", 10, 0, x, y)] * 3 if WINDOWS else []),
+        *([("scroll", 30, 0, x, y)] if WINDOWS else []),
     ]
-    got = tidy(decode(mac))
+    got = whole_scrolls(tidy(decode(mac)))
     if not WINDOWS:
         got = three_repeats(got)
     for event in got:

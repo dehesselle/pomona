@@ -249,6 +249,8 @@ DISPLAY=:5 uv run python tools/input_check.py
 - One notch from xdotool reaches the Mac twice: xdotool presses button 5, the X server
   adds an emulated scroll motion, and winit 0.30 counts both. A mouse's notch comes as
   the motion, and winit skips its emulated button. The check expects the two.
+- The session sends a notch in parts and joins notches close together, so the check adds
+  up scrolls in a row along one axis.
 
 **Wayland** runs headless in sway; grim takes the screenshot:
 

@@ -60,7 +60,10 @@ of an interval is that a moving window arrives in strips captured at different m
   while switching away would otherwise stay down on the Mac.
 - **Scrolling keeps to one axis** from its start until it pauses for 150 ms, so a swipe on
   a touchpad runs straight. Scrolling diagonally moves one way only.
-- **A wheel notch** scrolls 40 points, three lines in TextEdit. On X11, a notch sent as
+- **A wheel notch** scrolls 40 points, three lines in TextEdit, in four parts over 60 ms.
+  The pointer on the Mac then moves a point aside and back for a third of a second.
+  Without both, a Mac could show a single notch only together with the next one
+  ([protocol.md](protocol.md#a-lone-change-can-come-late)). On X11, a notch sent as
   a button press through the XTEST extension, as xdotool sends it, scrolls twice:
   winit counts the button and the scroll the X server emulates from it.
 

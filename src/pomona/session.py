@@ -6,10 +6,11 @@
 
 Two threads run it. The reader takes bytes off the socket, through the record
 layer and the stream parser, and decodes rectangles onto the picture; it never
-waits on anyone. The writer sends everything queued for the Mac, in order,
-through the record layer's other direction. The Mac reads nothing while it
-writes an update, so a caller sending input must never block on the socket,
-and with the writer it never does.
+waits on anyone. The writer sends everything queued for the Mac, in order but
+for the rest of a scroll it spreads out, through the record layer's other
+direction. The Mac reads nothing while it writes an update, so a caller
+sending input must never block on the socket, and with the writer it never
+does.
 
 Standard mode is armed as Apple's viewer arms it: once the first display layout
 arrives, the Mac pushes every change unasked (AutoFrameBufferUpdate), and it
@@ -26,6 +27,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Self
@@ -65,6 +67,17 @@ KEEPALIVE = (10, 5, 3)
 # Seconds without a byte from a Mac that sends heartbeats before it counts as
 # gone. It sends one every two seconds while it has nothing else to send.
 SILENCE = 20.0
+# The Mac's screen capture can hold a change back until its screen changes again.
+# So a wheel's notch goes out in this many scrolls, this many seconds apart, as
+# scrolls less than a frame apart make one change. After any scroll, the pointer
+# moves a point aside and back this often at the same pace, which keeps the Mac
+# drawing until its capture has the scroll's end.
+SCROLL_STEPS = 4
+SCROLL_PAUSE = 0.02
+NUDGES = 16
+# The points from which a scroll is spread so. A touchpad's come smaller and in
+# runs, which are many changes already.
+SPREAD_FROM = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +87,87 @@ class KeyboardSource:
 
     layout: str
     secure: bool
+
+
+@dataclass(slots=True)
+class _Scroll:
+    """A scroll on its way to the Mac, in `steps` more messages, and the
+    `nudges` after it: moves of the pointer by `aside` pixels and back."""
+
+    dx: int
+    dy: int
+    x: int
+    y: int
+    steps: int
+    nudges: int
+    aside: int
+    # Where the pointer is, if it moved on since the scroll.
+    pointer: tuple[int, int] | None = None
+
+    @property
+    def scrolling(self) -> bool:
+        return bool(self.dx or self.dy)
+
+    def next(self) -> bytes | None:
+        """The next message, or None after the last."""
+        if self.scrolling:
+            return self._step()
+        if not self.nudges:
+            return None
+        self.nudges -= 1
+        x, y = self.pointer or (self.x, self.y)
+        if self.nudges % 2:
+            x += self.aside if x < self.aside else -self.aside
+        return messages.pointer_event(0, x, y)
+
+    def _step(self) -> bytes:
+        dx, dy = _share(self.dx, self.steps), _share(self.dy, self.steps)
+        self.dx -= dx
+        self.dy -= dy
+        self.steps -= 1
+        return messages.scroll_wheel(dx, dy, self.x, self.y)
+
+    def rest(self) -> bytes:
+        """All that is left, as one message."""
+        self.steps = 1
+        return self._step()
+
+    def join(self, more: "_Scroll") -> bool:
+        """Take `more` in, if it goes the same way at the same place. The Mac
+        moves a scroll along one axis only, so two axes cannot share one."""
+        if (self.x, self.y, not self.dx, not self.dy) != (
+            more.x,
+            more.y,
+            not more.dx,
+            not more.dy,
+        ):
+            return False
+        self.dx += more.dx
+        self.dy += more.dy
+        self.steps = max(self.steps, more.steps)
+        return True
+
+
+def _share(points: int, steps: int) -> int:
+    """One of `steps` even shares of `points`, rounded away from zero."""
+    share = -(-abs(points) // steps)
+    return -share if points < 0 else share
+
+
+def _acts(message: bytes) -> bool:
+    """Whether `message` is a key or a click, which must find the Mac scrolled
+    as far as it was when the user pressed."""
+    return message[0] in (messages.KEY_EVENT, messages.ENCRYPTED_INPUT) or (
+        message[0] == messages.POINTER_EVENT and message[1] != 0
+    )
+
+
+def _moved_to(message: bytes) -> tuple[int, int] | None:
+    """Where `message` puts the pointer, if it does."""
+    if message[0] != messages.POINTER_EVENT:
+        return None
+    x, y = struct.unpack(">HH", message[2:6])
+    return x, y
 
 
 class Session:
@@ -127,6 +221,8 @@ class Session:
         self._push_interval_us = push_interval_us
         # What a click with its count is encrypted under.
         self._click_key = keys[0]
+        # The buttons held, as the Mac reads them.
+        self._mask = 0
         self._records_in = RecordReader(*keys)
         self._records_out = RecordWriter(*keys)
         self._parser = stream.Parser()
@@ -135,7 +231,7 @@ class Session:
         # asked of the Mac and not yet confirmed by a layout.
         self._client_scale: float | None = None
         self._scale_asked: float | None = None
-        self._outbox: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        self._outbox: queue.SimpleQueue[bytes | _Scroll | None] = queue.SimpleQueue()
         self._closed = threading.Event()
         self._closing = threading.Lock()
         # Set once the reader has stopped: nothing draws on the picture or
@@ -213,6 +309,7 @@ class Session:
             | (0x02 if buttons & RIGHT else 0)
             | (0x04 if buttons & MIDDLE else 0)
         )
+        self._mask = mask
         x, y = self._unscaled(x, y)
         if clicks is not None and self.server.accepts(messages.ENCRYPTED_INPUT):
             self._send(messages.click_event(self._click_key, mask, x, y, clicks))
@@ -220,10 +317,26 @@ class Session:
             self._send(messages.pointer_event(mask, x, y))
 
     def scroll(self, dx: int, dy: int, x: int, y: int) -> None:
-        """Scroll by `dx`, `dy` points (positive right and down) at `x`, `y`."""
+        """Scroll by `dx`, `dy` points (positive right and down) at `x`, `y`.
+
+        A scroll as long as a wheel's notch goes out in `SCROLL_STEPS` parts,
+        and the pointer moves a point aside and back for a moment after it,
+        or the Mac might show it only with the next change on its screen."""
         x, y = self._unscaled(x, y)
         if self.server.accepts(messages.EVENT_2):
-            self._send(messages.scroll_wheel(dx, dy, x, y))
+            long = max(abs(dx), abs(dy)) >= SPREAD_FROM
+            # A move without its button would release a button held.
+            self._send(
+                _Scroll(
+                    dx,
+                    dy,
+                    x,
+                    y,
+                    steps=SCROLL_STEPS if long else 1,
+                    nudges=0 if self._mask else NUDGES,
+                    aside=max(1, round(self.density or 1)),
+                )
+            )
         elif dy:
             # A Mac without the scroll message takes a wheel pulse, alone.
             pulse = _WHEEL_DOWN if dy > 0 else _WHEEL_UP
@@ -294,7 +407,7 @@ class Session:
         scale = self.layout.server_scale if self.layout else 1.0
         return round(x / scale), round(y / scale)
 
-    def _send(self, message: bytes) -> None:
+    def _send(self, message: bytes | _Scroll) -> None:
         if not self._closed.is_set():
             self._outbox.put(message)
 
@@ -350,13 +463,46 @@ class Session:
 
     def _write(self) -> None:
         try:
-            while (message := self._outbox.get()) is not None:
-                self._sock.sendall(self._records_out.frame(message))
+            scroll: _Scroll | None = None
+            due = 0.0
+            while True:
+                wait = None if scroll is None else max(0.0, due - time.monotonic())
+                try:
+                    message = self._outbox.get(timeout=wait)
+                except queue.Empty:
+                    message = scroll
+                else:
+                    if isinstance(message, _Scroll):
+                        if scroll is not None and scroll.join(message):
+                            continue
+                    elif message is not None and not _acts(message):
+                        # A move or a request may overtake the scroll's rest.
+                        self._put(message)
+                        if scroll is not None:
+                            scroll.pointer = _moved_to(message) or scroll.pointer
+                        continue
+                    if scroll is not None and scroll.scrolling:
+                        self._put(scroll.rest())
+                    scroll = None
+                if message is None:
+                    break
+                if isinstance(message, _Scroll):
+                    scroll = message
+                    if (part := scroll.next()) is None:
+                        scroll = None
+                        continue
+                    self._put(part)
+                    due = time.monotonic() + SCROLL_PAUSE
+                else:
+                    self._put(message)
         except OSError as error:
             if not self._closed.is_set():
                 self.error = error
         finally:
             self._shut_down()
+
+    def _put(self, message: bytes) -> None:
+        self._sock.sendall(self._records_out.frame(message))
 
     def _handle(self, message: stream.Message) -> None:
         if isinstance(message, stream.MiscStatus):
